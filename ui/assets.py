@@ -98,6 +98,30 @@ def art_pixmap(width: int = 320):
     return pixmap
 
 
+def scaled_art_pixmap(max_height: int = 180):
+    """Уменьшенный арт для диалогов — всегда из готовой маленькой копии.
+
+    Раньше «О программе» грузило исходный ``logo-art.png`` (~1 МБ) и
+    масштабировало его на месте; на слабых машинах это подвешивало диалог
+    целиком («вкладка не работает»). Здесь берётся ``assets/icons/art-320``
+    и никогда — оригинал.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPixmap
+
+    for width in (320, 640):
+        candidate = paths.assets_dir() / "icons" / f"art-{width}.png"
+        if candidate.exists():
+            pixmap = QPixmap(str(candidate))
+            if not pixmap.isNull():
+                if pixmap.height() > max_height:
+                    return pixmap.scaledToHeight(
+                        max_height, Qt.TransformationMode.SmoothTransformation
+                    )
+                return pixmap
+    return None
+
+
 @lru_cache(maxsize=4)
 def art_data_uri(width: int = 320) -> str:
     """Арт как data-URI — для водяного знака и сплэша внутри страниц.

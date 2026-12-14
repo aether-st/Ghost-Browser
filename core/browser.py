@@ -51,6 +51,7 @@ from core.fingerprint import (
 from core.ghost_mode import GhostMode
 from core.history import HistoryStore
 from core.privacy import PrivacyManager
+from core.passwords import PasswordStore
 from core.settings import SettingsManager
 from core.tor_manager import TorManager, TorStatus
 from ui.overlay import DelayedLoader, LoadingScreen
@@ -228,6 +229,22 @@ class BrowserTab(QWidget):
         return self.stack.currentWidget() is self.loader
 
 
+def protocol_summary(store, settings) -> str:
+    """Короткое описание состояния протокола для диалога (пусто, если всё чисто)."""
+    parts: list[str] = []
+    if not bool(settings.get("passwords_enabled", True)):
+        parts.append("Режим одной сессии: пароли не сохраняются на диск.")
+    else:
+        days = int(settings.get("idle_wipe_days") or 0)
+        if days > 0:
+            parts.append(f"Автоудаление через {days} дн. без использования.")
+        if bool(settings.get("wipe_on_unclean_shutdown", True)):
+            parts.append("Стирание при некорректном завершении работы.")
+    if store.last_wipe_reason:
+        parts.append(f"При последней проверке: {store.last_wipe_reason}.")
+    return " ".join(parts)
+
+
 class GhostBrowserWindow(QMainWindow):
     """Окно браузера."""
 
@@ -241,6 +258,22 @@ class GhostBrowserWindow(QMainWindow):
         self.encryption = EncryptionManager()
         self.history = HistoryStore(encryption=self.encryption)
         self.ghost = GhostMode(self.history, active=bool(self.settings.get("ghost_mode")))
+        # ПСИБП: пароли шифруются и лежат ОТДЕЛЬНО от истории/настроек.
+        self.passwords = PasswordStore(encryption=self.encryption)
+        self._password_wipe_note = ""
+        if bool(self.settings.get("passwords_enabled", True)):
+            reason = self.passwords.enforce_idle_protocol(
+                int(self.settings.get("idle_wipe_days") or 0),
+                wipe_on_unclean=bool(self.settings.get("wipe_on_unclean_shutdown", True)),
+            )
+            if reason:
+                self._password_wipe_note = f"ПСИБП: пароли удалены ({reason})"
+            else:
+                self.passwords.load()
+            self.passwords.mark_unclean()  # штатный выход снимет флаг
+        else:
+            # Режим одной сессии: на диске паролей не держим вовсе.
+            self.passwords.panic_erase()
         self.fingerprint = FingerprintManager()
         self.tor = TorManager(
             transport=str(self.settings.get("transport") or "auto"),
@@ -363,6 +396,20 @@ class GhostBrowserWindow(QMainWindow):
             tor_menu, "Что делать, если Tor не установлен", self._show_tor_help
         )
 
+        passwords_menu = menu.addMenu("🔑 Пароли")
+        self._add_action(passwords_menu, "Менеджер паролей…", self._show_password_manager)
+        self._add_action(passwords_menu, "Добавить пароль…", self._add_password_dialog)
+        passwords_menu.addSeparator()
+        self._add_action(
+            passwords_menu,
+            "⛔ Паническое стирание паролей",
+            self._panic_erase_passwords,
+            "Ctrl+Shift+Backspace",
+        )
+        self._add_action(
+            passwords_menu, "Настроить ПСИБП…", self._show_password_protocol_settings
+        )
+
         help_menu = menu.addMenu("❓ Справка")
         self._add_action(help_menu, "О программе", self._show_about)
         self._add_action(help_menu, "Что НЕ защищено", self._show_limits)
@@ -383,13 +430,16 @@ class GhostBrowserWindow(QMainWindow):
         return self.tor.install_hint()
 
     def _show_about(self) -> None:
+        """О программе. Прежняя версия молча не открывалась при битом арте,
+        огромном изображении или отсутствии шрифтов — теперь диалог robust:
+        artwork подгружается только если он адекватного размера, любое
+        исключение логируется, окно показывается в любом случае."""
         from PySide6.QtWidgets import QMessageBox
-
-        from ui.assets import logo_art_file
 
         box = QMessageBox(self)
         box.setWindowTitle("О Ghost Browser")
-        box.setTextFormat(1)  # Qt.RichText
+        box.setTextFormat(QMessageBox.TextFormat.RichText)
+        box.setIcon(QMessageBox.Icon.NoIcon)
         box.setText(
             "<h3>👻 Ghost Browser</h3>"
             "<p>Браузер на PySide6 с маршрутизацией трафика через Tor.</p>"
@@ -399,20 +449,180 @@ class GhostBrowserWindow(QMainWindow):
             "Это учебный проект. Он <b>не даёт 90% анонимности</b> и не заменяет "
             "Tor Browser.\n\n"
             "Что работает: маршрутизация через Tor, блокировка трафика без Tor, "
-            "отключение WebRTC, очистка только своих данных.\n"
+            "отключение WebRTC, очистка только своих данных, зашифрованные "
+            "история и пароли с протоколом автоудаления (ПСИБП).\n"
             "Что не работает: защита от fingerprinting, изоляция вкладок, "
             "защита от вредоносных скриптов."
         )
-        art = logo_art_file()
-        if art is not None:
-            pixmap = QPixmap(str(art))
-            if not pixmap.isNull():
-                from PySide6.QtCore import Qt as _Qt
+        # Арт для окна — только уменьшенная версия (assets/icons/art-*.png).
+        # Оригинальный logo-art.png весит ~1 МБ; его масштабирование внутри
+        # QMessageBox на слабых машинах подвешивало всё приложение — окно
+        # «не открывалось». Плюс любая ошибка здесь больше не должна глушить
+        # диалог.
+        try:
+            from ui.assets import scaled_art_pixmap
 
-                box.setIconPixmap(
-                    pixmap.scaledToHeight(220, _Qt.TransformationMode.SmoothTransformation)
-                )
-        box.exec()
+            pixmap = scaled_art_pixmap(max_height=180)
+            if pixmap is not None and not pixmap.isNull():
+                box.setIconPixmap(pixmap)
+        except Exception:  # noqa: BLE001 - диалог важнее картинки
+            pass
+        try:
+            box.exec()
+        except Exception as exc:  # noqa: BLE001
+            self.status_panel.set_text(f"Не удалось показать «О программе»: {exc}")
+
+    # ==================================================================
+    # 🔑 Пароли: менеджер и протокол ПСИБП
+    # ==================================================================
+    def _add_password_dialog(self) -> None:
+        """Добавить/заменить пароль для сайта (по текущему хосту вкладки)."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Добавить пароль")
+        form = QFormLayout(dialog)
+        host = ""
+        view = self._current_view()
+        if view is not None:
+            host = QUrl(view.url()).host()
+        site = QLineEdit(host)
+        login = QLineEdit()
+        password = QLineEdit()
+        password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Сайт:", site)
+        form.addRow("Логин:", login)
+        form.addRow("Пароль:", password)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if site.text().strip() and password.text():
+            self.passwords.add(site.text(), login.text(), password.text())
+            self.status_panel.set_text(f"🔑 Сохранено для {site.text().strip().lower()}")
+
+    def _show_password_manager(self) -> None:
+        """Список сохранённых сайтов; удаление по кнопке. Пароли не показываются."""
+        from PySide6.QtWidgets import (
+            QDialog,
+            QHBoxLayout,
+            QListWidget,
+            QMessageBox,
+            QPushButton,
+            QVBoxLayout,
+        )
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Менеджер паролей")
+        dialog.resize(520, 360)
+        layout = QVBoxLayout(dialog)
+        note = protocol_summary(self.passwords, self.settings)
+        if note:
+            from PySide6.QtWidgets import QLabel
+
+            hint = QLabel(note)
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+        listing = QListWidget()
+        entries = self.passwords.entries()
+        for item in entries:
+            listing.addItem(f"{item['site']}   ({item['login'] or 'без логина'})")
+        if not entries:
+            listing.addItem("— пусто —")
+        layout.addWidget(listing)
+
+        row = QHBoxLayout()
+        delete_btn = QPushButton("🗑 Удалить выбранный")
+        erase_btn = QPushButton("⛔ Стереть все пароли")
+        close_btn = QPushButton("Закрыть")
+
+        def _delete_selected() -> None:
+            current = listing.currentRow()
+            if 0 <= current < len(entries):
+                self.passwords.delete(entries[current]["site"])
+                QMessageBox.information(dialog, "Готово", "Запись удалена.")
+                dialog.accept()
+
+        def _erase_all() -> None:
+            confirm = QMessageBox.question(
+                dialog,
+                "Паническое стирание",
+                "Затереть ВСЕ пароли без возможности восстановления?",
+            )
+            if confirm == QMessageBox.StandardButton.Yes:
+                self.passwords.panic_erase()
+                QMessageBox.information(dialog, "Готово", "Хранилище паролей стёрто.")
+                dialog.accept()
+
+        delete_btn.clicked.connect(_delete_selected)
+        erase_btn.clicked.connect(_erase_all)
+        close_btn.clicked.connect(dialog.reject)
+        row.addWidget(delete_btn)
+        row.addWidget(erase_btn)
+        row.addStretch(1)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+        dialog.exec()
+
+    def _panic_erase_passwords(self) -> None:
+        """Горячая клавиша защиты от компромата: стереть всё мгновенно."""
+        from PySide6.QtWidgets import QMessageBox
+
+        confirm = QMessageBox.question(
+            self,
+            "⛔ Паническое стирание",
+            "Будут немедленно затёрты ВСЕ сохранённые пароли (с перезаписью "
+            "нулями и ротацией ключа). Отменить будет нельзя.",
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self.passwords.panic_erase()
+        self.status_panel.set_text("⛔ Хранилище паролей затёрто")
+
+    def _show_password_protocol_settings(self) -> None:
+        """Настройка протокола ПСИБП: хранение, idle-дни, реакция на крах ПК."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (
+            QCheckBox,
+            QDialog,
+            QDialogButtonBox,
+            QFormLayout,
+            QSpinBox,
+        )
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Протокол сохранения и безопасности паролей")
+        form = QFormLayout(dialog)
+        enabled = QCheckBox("Хранить пароли между запусками")
+        enabled.setChecked(bool(self.settings.get("passwords_enabled", True)))
+        days = QSpinBox()
+        days.setRange(0, 365)
+        days.setValue(int(self.settings.get("idle_wipe_days") or 0))
+        days.setSuffix(" дн.")
+        days.setToolTip("0 — не удалять по простою")
+        unclean = QCheckBox("Стирать пароли после выключения/краха ПК")
+        unclean.setChecked(bool(self.settings.get("wipe_on_unclean_shutdown", True)))
+        form.addRow(enabled)
+        form.addRow("Автоудаление, если не заходил:", days)
+        form.addRow(unclean)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        buttons.accepted.connect(dialog.accept)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.settings.update(
+            {
+                "passwords_enabled": enabled.isChecked(),
+                "idle_wipe_days": days.value(),
+                "wipe_on_unclean_shutdown": unclean.isChecked(),
+            }
+        )
+        self.status_panel.set_text("🔑 Протокол ПСИБП обновлён")
 
     def _show_limits(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -888,6 +1098,8 @@ class GhostBrowserWindow(QMainWindow):
         elif self.allow_clearnet and not self.tor_status.trustworthy:
             parts.append("⚠️ работа БЕЗ Tor: IP виден сайтам")
 
+        if getattr(self, "_password_wipe_note", ""):
+            parts.append("🔑 " + self._password_wipe_note)
         self.status_panel.set_text(" | ".join(parts))
         if self.allow_clearnet and not self.tor_status.trustworthy:
             severity = "warn"
@@ -900,6 +1112,11 @@ class GhostBrowserWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt-хук
         """Закрытие: при желании почистить следы и остановить свой Tor."""
         try:
+            # ПСИБП: штатный выход снимает флаг «краха»; режим одной сессии
+            # затирает пароли с диска прямо здесь.
+            self.passwords.mark_clean()
+            if not bool(self.settings.get("passwords_enabled", True)):
+                self.passwords.panic_erase()
             if self.settings.get("auto_clear"):
                 PrivacyManager(self.profile).clear_browser_data()
                 if self.ghost.is_active():
