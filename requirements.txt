@@ -1,0 +1,14 @@
+# Ghost Browser — зависимости
+#
+# Раньше здесь стояли PyQt5 и PyQtWebEngine, а код писался на PySide6 —
+# поэтому `pip install -r requirements.txt && python main.py` не работал.
+# Стек один: PySide6 (включает QtWebEngine).
+
+PySide6>=6.6
+
+# Шифрование истории (Fernet).
+cryptography>=41.0
+
+# Проверка выхода через Tor и HTTP-запросы через SOCKS.
+requests>=2.31
+PySocks>=1.7.1

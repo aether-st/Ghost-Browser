@@ -1,0 +1,28 @@
+# Виртуальное окружение
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Локальные данные приложения (не должны попадать в репозиторий)
+data/
+*.key
+history.enc
+.ghost-local/
+
+# Бинарники Tor (скачиваются/устанавливаются отдельно, не коммитятся)
+tor/tor
+tor/tor.exe
+tor/*.zip
+tor/snowflake-client
+tor/obfs4proxy
+tor/lyrebird
+
+# Редакторы и ОС
+.idea/
+.vscode/
+*.swp
+.DS_Store
