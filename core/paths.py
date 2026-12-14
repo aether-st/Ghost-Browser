@@ -71,6 +71,11 @@ def history_file() -> Path:
     return data_dir() / "history.enc"
 
 
+def passwords_file() -> Path:
+    """Файл зашифрованных паролей. Хранится ОТДЕЛЬНО от истории и настроек."""
+    return data_dir() / "passwords.enc"
+
+
 def settings_file() -> Path:
     """Файл настроек."""
     return config_dir() / "settings.json"
@@ -147,5 +152,6 @@ def describe() -> str:
         ("cache", cache_dir),
         ("state", state_dir),
         ("history", history_file),
+        ("passwords", passwords_file),
     )]
     return "\n".join(lines)
