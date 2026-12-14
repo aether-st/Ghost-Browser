@@ -434,11 +434,17 @@ class GhostBrowserWindow(QMainWindow):
         огромном изображении или отсутствии шрифтов — теперь диалог robust:
         artwork подгружается только если он адекватного размера, любое
         исключение логируется, окно показывается в любом случае."""
+        from PySide6.QtCore import Qt as _Qt
         from PySide6.QtWidgets import QMessageBox
 
         box = QMessageBox(self)
         box.setWindowTitle("О Ghost Browser")
-        box.setTextFormat(QMessageBox.TextFormat.RichText)
+        # В некоторых сборках PySide6 enum TextFormat не доступен как атрибут
+        # QMessageBox — используем Qt.RichText, который есть всегда.
+        try:
+            box.setTextFormat(_Qt.TextFormat.RichText)
+        except AttributeError:
+            box.setTextFormat(_Qt.RichText)
         box.setIcon(QMessageBox.Icon.NoIcon)
         box.setText(
             "<h3>👻 Ghost Browser</h3>"
