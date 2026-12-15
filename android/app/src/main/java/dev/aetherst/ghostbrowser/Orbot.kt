@@ -3,6 +3,7 @@ package dev.aetherst.ghostbrowser
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -15,8 +16,14 @@ enum class TorRoute {
     /** Orbot отдаёт HTTP-прокси — WebView можно направить в Tor. */
     ORBOT_HTTP,
 
-    /** Orbot работает в режиме VPN: SOCKS открыт, но WebView туда не направить. */
+    /** Orbot в режиме VPN: системный трафик идёт в Tor, наш прокси не нужен. */
+    SYSTEM_VPN,
+
+    /** Orbot работает в режиме VPN, но подтвердить Tor не удалось. */
     ORBOT_SOCKS_ONLY,
+
+    /** Порт HTTP-прокси открыт, но прокси не отвечает (частая причина сбоев). */
+    PROXY_DEAD,
 
     /** Проксирование WebView не поддерживается этой версией системного WebView. */
     UNSUPPORTED,
@@ -30,11 +37,14 @@ data class TorState(
     val route: TorRoute,
     val port: Int,
     val detail: String,
+    /** Подтверждённый выходной IP (если проверка удалась). */
+    val exitIp: String? = null,
 ) {
     val available: Boolean get() = route != TorRoute.NONE
 
-    /** Можно ли выпускать трафик: только когда WebView реально идёт через Tor. */
-    val routable: Boolean get() = route == TorRoute.ORBOT_HTTP
+    /** Можно ли выпускать трафик: только когда маршрут через Tor подтверждён. */
+    val routable: Boolean
+        get() = route == TorRoute.ORBOT_HTTP || route == TorRoute.SYSTEM_VPN
 }
 
 /**
@@ -83,6 +93,50 @@ object Orbot {
         false
     }
 
+    private const val CHECK_URL = "https://check.torproject.org/api/ip"
+
+    /**
+     * Проверить, что через прокси действительно есть выход и это выходной узел Tor.
+     *
+     * Именно этого не хватало: раньше приложение считало признаком Orbot просто
+     * открытый порт 8118. Если прокси не работает (Tor ещё подключается или в
+     * Orbot выключен HTTP Proxy), весь трафик WebView уходил в никуда и сайты
+     * не открывались — «браузер не работает».
+     */
+    private fun verifyThroughProxy(port: Int, timeoutMs: Int = 8000): Pair<Boolean, String?> {
+        return try {
+            val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port))
+            val connection = (java.net.URL(CHECK_URL).openConnection(proxy) as java.net.HttpURLConnection)
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            connection.disconnect()
+            val isTor = body.contains("\"IsTor\":true")
+            val ip = Regex("\"IP\":\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            isTor to ip
+        } catch (e: Exception) {
+            Log.w(TAG, "проверка прокси $port не удалась: ${e.javaClass.simpleName}: ${e.message}")
+            false to null
+        }
+    }
+
+    /** Проверить, идёт ли трафик приложения через Tor без прокси (режим VPN Orbot). */
+    private fun verifyDirect(timeoutMs: Int = 6000): Pair<Boolean, String?> {
+        return try {
+            val connection = (java.net.URL(CHECK_URL).openConnection() as java.net.HttpURLConnection)
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            connection.disconnect()
+            val isTor = body.contains("\"IsTor\":true")
+            val ip = Regex("\"IP\":\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            isTor to ip
+        } catch (e: Exception) {
+            Log.w(TAG, "прямая проверка Tor не удалась: ${e.javaClass.simpleName}: ${e.message}")
+            false to null
+        }
+    }
+
     /** Проверка состояния. Вызывать в фоновом потоке: здесь сеть и таймауты. */
     fun detect(context: Context): TorState {
         val httpOpen = portOpen(HTTP_PROXY_PORT)
@@ -98,11 +152,38 @@ object Orbot {
             )
         }
 
+        // Порт открыт — это ещё не доказательство, что прокси работает.
+        if (httpOpen) {
+            val (ok, ip) = verifyThroughProxy(HTTP_PROXY_PORT)
+            if (ok) {
+                return TorState(
+                    TorRoute.ORBOT_HTTP,
+                    HTTP_PROXY_PORT,
+                    "Выход через Tor подтверждён (HTTP-прокси Orbot, IP $ip)",
+                    exitIp = ip,
+                )
+            }
+            Log.w(TAG, "порт 8118 открыт, но прокси не подтвердился — проверяю VPN")
+        }
+
+        // Режим VPN Orbot: прокси не нужен, трафик идёт через Tor на уровне системы.
+        val (directTor, directIp) = verifyDirect()
+        if (directTor) {
+            return TorState(
+                TorRoute.SYSTEM_VPN,
+                if (socksOpen) SOCKS_PORT else 0,
+                "Выход через Tor подтверждён (режим VPN Orbot, IP $directIp)",
+                exitIp = directIp,
+            )
+        }
+
         if (httpOpen) {
             return TorState(
-                TorRoute.ORBOT_HTTP,
+                TorRoute.PROXY_DEAD,
                 HTTP_PROXY_PORT,
-                "Orbot отдаёт HTTP-прокси — трафик идёт через Tor",
+                "Orbot отвечает на порту 8118, но его HTTP-прокси не работает " +
+                    "(Tor ещё подключается или HTTP Proxy выключен в настройках Orbot). " +
+                    "Проверьте Orbot: должен быть зелёный статус «Connected».",
             )
         }
 
@@ -110,8 +191,8 @@ object Orbot {
             return TorState(
                 TorRoute.ORBOT_SOCKS_ONLY,
                 SOCKS_PORT,
-                "Orbot запущен, но HTTP-прокси (8118) выключен. Включите его в Orbot " +
-                    "или режим VPN — иначе WebView не сможет направить трафик в Tor.",
+                "SOCKS-порт Orbot открыт, но подтвердить Tor не удалось. Включите в " +
+                    "Orbot HTTP-прокси (8118) или режим VPN.",
             )
         }
 

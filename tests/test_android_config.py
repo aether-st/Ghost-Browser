@@ -275,3 +275,44 @@ class TestAndroidNavigation(unittest.TestCase):
             body = self.activity.split(f"private fun {method}()", 1)
             self.assertEqual(len(body), 2, f"нет метода {method}")
             self.assertIn("lastError = \"\"", body[1][:400], f"{method} не сбрасывает ошибку")
+
+
+class TestTorIsVerifiedOnAndroid(unittest.TestCase):
+    """Страж главного принципа: открытый порт — ещё не доказательство Tor.
+
+    Реальный случай с телефона: Orbot был установлен, порт 8118 слушал, но
+    прокси не отвечал (Tor ещё подключался). Приложение считало это признаком
+    Orbot, ставило прокси и уводило в него весь трафик WebView — **сайты
+    вообще не открывались**. Теперь прокси обязан подтвердить выход.
+    """
+
+    def setUp(self) -> None:
+        self.orbot = read(ORBOT_KT)
+        self.activity = read(MAIN_ACTIVITY)
+
+    def test_proxy_is_verified_not_trusted(self) -> None:
+        self.assertIn("verifyThroughProxy", self.orbot)
+        self.assertIn("IsTor", self.orbot, "проверка должна смотреть на признак Tor")
+
+    def test_direct_check_for_vpn_mode(self) -> None:
+        self.assertIn("verifyDirect", self.orbot)
+        self.assertIn("SYSTEM_VPN", self.orbot)
+
+    def test_dead_proxy_has_its_own_route(self) -> None:
+        self.assertIn("PROXY_DEAD", self.orbot)
+        self.assertIn("PROXY_DEAD", self.activity)
+
+    def test_dead_proxy_is_not_routable(self) -> None:
+        routable = self.orbot.split("val routable", 1)[1][:200]
+        self.assertIn("ORBOT_HTTP", routable)
+        self.assertIn("SYSTEM_VPN", routable)
+        self.assertNotIn("PROXY_DEAD", routable)
+
+    def test_browser_works_without_orbot(self) -> None:
+        """Без установленного Orbot браузер должен работать, а не блокировать всё."""
+        self.assertIn("!Orbot.isInstalled", self.activity)
+
+    def test_tor_state_is_rechecked(self) -> None:
+        """Если Tor подключится позже, браузер обязан ожить сам."""
+        self.assertIn("recheck", self.activity)
+        self.assertIn("postDelayed", self.activity)

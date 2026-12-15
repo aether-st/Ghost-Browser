@@ -13,6 +13,8 @@
     <string name="status_none">🧅 Tor не найден — трафик заблокирован</string>
     <string name="status_orbot">🧅 Tor через Orbot (порт %1$d)</string>
     <string name="status_clearnet">⚠ Работа без Tor: IP виден сайтам</string>
+    <string name="status_vpn">🧅 Tor через Orbot (VPN)</string>
+    <string name="status_proxy_dead">⚠ Orbot: HTTP-прокси не отвечает</string>
     <string name="status_unsupported">⚠ WebView не умеет прокси — Tor недоступен</string>
     <string name="status_socks_only">◍ Orbot в режиме VPN: WebView в Tor не направить</string>
     <string name="hint_unsupported">Системный WebView не поддерживает подмену прокси. Обновите «Android System WebView» в магазине или включите в Orbot режим VPN.</string>

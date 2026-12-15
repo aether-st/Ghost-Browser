@@ -58,8 +58,27 @@ class MainActivity : Activity() {
     private lateinit var clearnetToggle: TextView
 
     private val backend = Executors.newSingleThreadExecutor()
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * Пока трафик заблокирован, раз в 20 секунд проверяем Tor заново: Orbot мог
+     * подключиться, и браузер должен ожить сам, без действий пользователя.
+     */
+    private val recheck = object : Runnable {
+        override fun run() {
+            if (trafficBlocked()) {
+                refreshTorState(startPage = true)
+                handler.postDelayed(this, 20_000)
+            }
+        }
+    }
     private lateinit var prefs: SharedPreferences
     private var state: TorState = TorState(TorRoute.NONE, 0, "проверка не выполнялась")
+    //: Работа без Tor. Логика: если Orbot вообще не установлен, анонимности
+    //: всё равно не будет, и блокировать всё — значит получить «браузер, который
+    //: ничего не открывает». Поэтому без Orbot работаем напрямую, но с постоянным
+    //: предупреждением в статусе. Если Orbot установлен, но не запущен — остаёмся
+    //: в fail-closed и предлагаем выйти из блокировки одной кнопкой.
     private var allowClearnet = false
     private var loading = false
     //: Последняя ошибка загрузки — показывается в статусе, чтобы её было видно
@@ -75,9 +94,17 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("ghost", MODE_PRIVATE)
+        allowClearnet = !Orbot.isInstalled(this)
+        Log.i(TAG, "Orbot установлен: ${Orbot.isInstalled(this)}; работа без Tor: $allowClearnet")
         setContentView(buildUi())
         configureWebView()
+        // Защита от «застрявшего» прокси прошлого запуска: если оверрайд остался
+        // от предыдущей сессии, WebView будет ходить в никуда (ERR_TUNNEL_*).
+        Orbot.clearProxy()
+        _applyProxyNow()
+        clearnetToggle.text = (if (allowClearnet) "☑ " else "☐ ") + getString(R.string.btn_clearnet)
         refreshTorState(startPage = true)
+        handler.postDelayed(recheck, 20_000)
     }
 
     override fun onResume() {
@@ -105,6 +132,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
         }
         Orbot.clearProxy()
+        handler.removeCallbacks(recheck)
         backend.shutdownNow()
         super.onDestroy()
     }
@@ -306,6 +334,15 @@ class MainActivity : Activity() {
                 request: WebResourceRequest,
             ): Boolean {
                 val url = request.url.toString()
+                // Ссылка со страницы-заглушки: пользователь осознанно снимает блокировку.
+                if (url.startsWith(ALLOW_CLEARNET_URL)) {
+                    allowClearnet = true
+                    clearnetToggle.text = "☑ " + getString(R.string.btn_clearnet)
+                    applyProxy()
+                    updateStatus()
+                    startPage()
+                    return true
+                }
                 if (trafficBlocked() && isExternal(url)) {
                     showBlocked()
                     return true
@@ -349,6 +386,8 @@ class MainActivity : Activity() {
                 if (request.isForMainFrame && isExternal(request.url.toString())) {
                     val reason = error.description?.toString() ?: "ошибка сети"
                     lastError = "$reason (код ${error.errorCode})"
+                    Log.w(TAG, "ошибка главного фрейма, перепроверяю Tor")
+                    refreshTorState(startPage = false)
                     showError(request.url.toString(), reason)
                     updateStatus()
                 }
@@ -391,6 +430,15 @@ class MainActivity : Activity() {
 
     private fun isExternal(url: String): Boolean =
         url.startsWith("http://") || url.startsWith("https://")
+
+    /** Применить прокси немедленно (используется при старте). */
+    private fun _applyProxyNow() {
+        if (state.route == TorRoute.ORBOT_HTTP) {
+            Orbot.applyHttpProxy()
+        } else {
+            Orbot.clearProxy()
+        }
+    }
 
     private fun applyProxy() {
         when {
@@ -510,10 +558,12 @@ class MainActivity : Activity() {
 
     private fun showBlocked() {
         lastError = ""   // показываем причину блокировки, а не старую ошибку загрузки
-        val extra = if (state.route == TorRoute.UNSUPPORTED) {
-            "<div class=\"box w\">" + getString(R.string.hint_unsupported) + "</div>"
-        } else {
-            ""
+        val extra = when {
+            state.route == TorRoute.UNSUPPORTED ->
+                "<div class=\"box w\">" + getString(R.string.hint_unsupported) + "</div>"
+            !state.routable && state.detail.isNotEmpty() ->
+                "<div class=\"box w\">" + state.detail + "</div>"
+            else -> ""
         }
         web.loadDataWithBaseURL(null, pageHtml(BLOCKED_HTML + extra), "text/html", "utf-8", null)
         urlBar.setText("")
@@ -593,7 +643,15 @@ class MainActivity : Activity() {
         // что вводило в заблуждение.
         statusText.text = when {
             allowClearnet && !state.routable -> getString(R.string.status_clearnet)
-            state.routable -> getString(R.string.status_orbot, state.port)
+            state.route == TorRoute.SYSTEM_VPN ->
+                getString(R.string.status_vpn) + (state.exitIp?.let { " · $it" } ?: "")
+            state.route == TorRoute.ORBOT_HTTP ->
+                if (state.exitIp != null) {
+                    "🧅 Tor через Orbot · ${state.exitIp}"
+                } else {
+                    getString(R.string.status_orbot, state.port)
+                }
+            state.route == TorRoute.PROXY_DEAD -> getString(R.string.status_proxy_dead)
             state.route == TorRoute.UNSUPPORTED -> getString(R.string.status_unsupported)
             state.route == TorRoute.ORBOT_SOCKS_ONLY -> getString(R.string.status_socks_only)
             else -> getString(R.string.status_none)
@@ -648,13 +706,17 @@ class MainActivity : Activity() {
           3. Вернитесь сюда — состояние обновится само
         </div>
         <div class="box w">
-          Осознанно продолжить без Tor можно кнопкой <code>☐ без Tor</code> —
-          это раскрывает ваш IP.
+          Осознанно продолжить без Tor можно кнопкой <code>☐ без Tor</code>
+          или <a class="btn" href="ghost://allow-clearnet">Продолжить без Tor</a><br>
+          Это раскрывает ваш IP — сайты увидят его напрямую.
         </div>
     """
 
     private companion object {
         const val KEY_ONBOARDING = "onboarding_done"
+
+        /** Ссылка со страницы-заглушки: «Продолжить без Tor». */
+        const val ALLOW_CLEARNET_URL = "ghost://allow-clearnet"
     }
 
     private val ERROR_HTML = """
