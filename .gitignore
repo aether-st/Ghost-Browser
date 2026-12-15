@@ -26,3 +26,17 @@ tor/lyrebird
 .vscode/
 *.swp
 .DS_Store
+
+# Android (сборка и локальные пути)
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.apk
+*.aab
+
+# Ключи подписи Android — НИКОГДА в репозиторий
+android/keystore.properties
+*.jks
+*.keystore

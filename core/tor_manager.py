@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -149,6 +150,24 @@ def find_free_port(host: str = "127.0.0.1") -> int:
         return int(sock.getsockname()[1])
 
 
+def default_socks_port() -> int:
+    """Порт SOCKS по умолчанию.
+
+    Можно переопределить переменной ``GHOST_SOCKS_PORT`` — это нужно и
+    пользователю (занятый порт), и тестам (чтобы не зависеть от чужого Tor,
+    уже слушающего 9050).
+    """
+    raw = os.environ.get("GHOST_SOCKS_PORT")
+    if raw:
+        try:
+            port = int(raw)
+            if 0 < port < 65536:
+                return port
+        except ValueError:
+            pass
+    return 9050
+
+
 def tail_file(path: Path | None, lines: int = 3) -> str:
     """Последние строки файла — для объяснения причины сбоя."""
     if path is None:
@@ -168,7 +187,7 @@ class TorManager:
     def __init__(
         self,
         socks_host: str = "127.0.0.1",
-        socks_port: int = 9050,
+        socks_port: int | None = None,
         *,
         binary: str | None = None,
         check_url: str = DEFAULT_CHECK_URL,
@@ -178,7 +197,8 @@ class TorManager:
         bridges: list[str] | None = None,
     ) -> None:
         self.socks_host = socks_host
-        self.socks_port = socks_port
+        #: Порт SOCKS: аргумент → GHOST_SOCKS_PORT → 9050.
+        self.socks_port = socks_port if socks_port is not None else default_socks_port()
         self.check_url = check_url
         self.bootstrap_timeout = bootstrap_timeout
         self.binary_override = binary
@@ -197,6 +217,75 @@ class TorManager:
         )
         self.log_path: Path | None = None
         self.snowflake_log: Path | None = None
+        #: PID процесса Tor, который запустили (или усыновили) мы сами.
+        self.owned_pid: int | None = None
+        self.owned_torrc: Path | None = None
+
+    # ==================================================================
+    # Учёт «своего» процесса Tor
+    # ==================================================================
+    def _write_pid(self, pid: int, torrc: Path) -> None:
+        """Запомнить PID и torrc запущенного Tor."""
+        try:
+            paths.ensure_private_dir(paths.state_dir())
+            paths.tor_pid_file().write_text(f"{pid}\n{torrc}\n", encoding="utf-8")
+        except OSError:
+            pass
+
+    def _read_pid(self) -> tuple[int, str] | None:
+        """Прочитать PID и torrc прошлого запуска."""
+        try:
+            raw = paths.tor_pid_file().read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        if not raw:
+            return None
+        try:
+            pid = int(raw[0].strip())
+        except ValueError:
+            return None
+        torrc = raw[1].strip() if len(raw) > 1 else ""
+        return pid, torrc
+
+    def _clear_pid(self) -> None:
+        try:
+            paths.tor_pid_file().unlink()
+        except OSError:
+            pass
+
+    def _is_our_tor(self, pid: int, torrc: str) -> bool:
+        """Точно ли этот процесс — наш Tor.
+
+        Проверяем командную строку через ``/proc``: она должна содержать наш
+        бинарник и наш torrc. Это защита от того, чтобы по устаревшему PID
+        не убить чужой процесс.
+        """
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return False
+        cmdline = raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+        binary = self.find_binary()
+        if binary is None:
+            return False
+        if str(binary) not in cmdline:
+            return False
+        if torrc and torrc not in cmdline:
+            return False
+        return True
+
+    def _adopt_previous(self) -> bool:
+        """Подхватить свой Tor, оставшийся от прошлого запуска приложения."""
+        stored = self._read_pid()
+        if stored is None:
+            return False
+        pid, torrc = stored
+        if not self._is_our_tor(pid, torrc):
+            self._clear_pid()
+            return False
+        self.owned_pid = pid
+        self.owned_torrc = Path(torrc) if torrc else None
+        return True
 
     # ==================================================================
     # Поиск того, чем запускать
@@ -317,6 +406,23 @@ class TorManager:
     def detect(self) -> TorStatus:
         """Определить состояние, ничего не запуская."""
         if tcp_port_open(self.socks_host, self.socks_port):
+            # Порт занят. Это может быть чужой Tor (Tor Browser, systemd)
+            # или наш собственный, оставшийся от прошлого запуска.
+            if self._adopt_previous():
+                self.backend = TorBackend.BINARY
+                self.status = TorStatus(
+                    backend=TorBackend.BINARY,
+                    running=True,
+                    verified=False,
+                    socks_host=self.socks_host,
+                    socks_port=self.socks_port,
+                    detail=(
+                        "Подхвачен Tor, запущенный прошлым сеансом Ghost Browser "
+                        f"(PID {self.owned_pid}). Будет остановлен при выходе."
+                    ),
+                )
+                return self.status
+
             self.backend = TorBackend.EXTERNAL
             self.status = TorStatus(
                 backend=TorBackend.EXTERNAL,
@@ -450,6 +556,9 @@ class TorManager:
             )
 
         self.backend = TorBackend.BINARY
+        self.owned_pid = self.process.pid
+        self.owned_torrc = torrc
+        self._write_pid(self.process.pid, torrc)
         if not self.wait_for_port(self._timeout_for(transport)):
             code = self.process.poll() if self.process else None
             reason = tail_file(self.log_path)
@@ -479,14 +588,31 @@ class TorManager:
         )
 
     def _terminate_process(self) -> None:
-        """Остановить запущенный нами процесс Tor."""
+        """Остановить запущенный (или усыновлённый) нами процесс Tor."""
         if self.process is not None:
             self.process.terminate()
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-        self.process = None
+            self.process = None
+        elif self.owned_pid is not None:
+            # Процесс остался от прошлого сеанса: объекта Popen у нас нет.
+            try:
+                os.kill(self.owned_pid, signal.SIGTERM)
+                for _ in range(20):  # до 5 секунд на корректное завершение
+                    time.sleep(0.25)
+                    try:
+                        os.kill(self.owned_pid, 0)
+                    except ProcessLookupError:
+                        break  # завершился сам
+                else:
+                    os.kill(self.owned_pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        self.owned_pid = None
+        self.owned_torrc = None
+        self._clear_pid()
 
     def start(self) -> TorStatus:
         """Поднять Tor, перебирая транспорты по порядку.

@@ -157,7 +157,7 @@ def watermark_script(data_uri: str, opacity: float = 0.06) -> str:
         "      \"background-image:url('\" + SRC + \"')\",\n"
         "      'background-repeat:no-repeat',\n"
         "      'background-position:center center',\n"
-        "      'background-size:min(46vw, 520px) auto'\n"
+        "      'background-size:min(40vw, 460px) auto'\n"
         "    ].join(';');\n"
         "    root.appendChild(div);\n"
         "  };\n"

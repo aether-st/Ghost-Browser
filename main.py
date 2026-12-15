@@ -18,7 +18,7 @@ import argparse
 import os
 import sys
 
-VERSION = "0.2.0"
+from core.version import PRE_RELEASE_NOTICE, version_string
 
 #: Флаги Chromium, которые закрывают утечки, не ломая обычные сайты.
 BASE_CHROMIUM_FLAGS = (
@@ -101,8 +101,13 @@ def doctor() -> int:
     status = tor.detect()
 
     print("=" * 62)
-    print(f"Ghost Browser {VERSION} — диагностика")
+    print(f"Ghost Browser {version_string()} — диагностика")
     print("=" * 62)
+    if PRE_RELEASE_NOTICE:
+        print()
+        print("!" * 62)
+        print(PRE_RELEASE_NOTICE)
+        print("!" * 62)
     print("\n[Каталоги приложения]")
     print(paths.describe())
 
@@ -147,7 +152,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="показать диагностику окружения и выйти (без графического интерфейса)",
     )
-    parser.add_argument("--version", action="version", version=f"Ghost Browser {VERSION}")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"Ghost Browser {version_string()}",
+    )
     args = parser.parse_args(argv)
 
     if args.doctor:
@@ -178,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
     app.setApplicationName("Ghost Browser")
-    app.setApplicationVersion(VERSION)
+    app.setApplicationVersion(version_string())
     apply_dark_palette(app)
 
     # Иконка и сплэш из логопакета проекта.
@@ -193,17 +202,39 @@ def main(argv: list[str] | None = None) -> int:
     if icon is not None:
         app.setWindowIcon(QIcon(str(icon)))
 
-    splash = QSplashScreen(splash_pixmap(640, 470))
+    splash = QSplashScreen(splash_pixmap(640, 470, version_string()))
     splash.show()
     app.processEvents()
 
     window = GhostBrowserWindow()
     window.show()
-    # Даём арту пару мгновений на экране, затем убираем сплэш.
-    QTimer.singleShot(1400, lambda: splash.finish(window))
+
+    # Сплэш убираем, когда стартовая страница отрисована, но не раньше
+    # MIN_SPLASH секунд (чтобы арт не мигал) и не позже MAX_SPLASH.
+    import time
+
+    started = time.monotonic()
+    min_splash, max_splash = 1.6, 5.0
+
+    def hide_splash() -> None:
+        if splash.isVisible():
+            splash.finish(window)
+
+    def maybe_hide_splash(*_args) -> None:
+        elapsed = time.monotonic() - started
+        if elapsed >= min_splash:
+            hide_splash()
+        else:
+            QTimer.singleShot(int((min_splash - elapsed) * 1000), hide_splash)
+
+    first_tab = window.tabs.currentWidget()
+    if first_tab is not None:
+        first_tab.view.loadFinished.connect(maybe_hide_splash)
+    QTimer.singleShot(int(max_splash * 1000), hide_splash)
 
     status = window.tor_status
-    print(f"Ghost Browser {VERSION}")
+    print(f"Ghost Browser {version_string()}")
+    print(PRE_RELEASE_NOTICE)
     print(f"Chromium-флаги: {' '.join(flags) or '(нет)'}")
     print(f"Транспорты Tor: {', '.join(t.value for t in window.tor.transport_order())}")
     print(f"Состояние Tor на старте: {status.label()}")

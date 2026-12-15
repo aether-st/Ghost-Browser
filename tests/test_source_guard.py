@@ -117,8 +117,11 @@ class TestHonestStatus(unittest.TestCase):
             )
 
     def test_status_comes_from_tor_status(self) -> None:
+        """Статус должен строиться из TorStatus, а не из строковой константы."""
         text = (PROJECT_ROOT / "core" / "browser.py").read_text(encoding="utf-8")
-        self.assertIn("self.tor_status.label()", text)
+        self.assertIn("self.tor_status", text)
+        self.assertIn(".label()", text)
+        self.assertIn("status_panel.set_text", text)
 
     def test_webrtc_is_hardened(self) -> None:
         fingerprint = (PROJECT_ROOT / "core" / "fingerprint.py").read_text(

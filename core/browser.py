@@ -53,9 +53,19 @@ from core.history import HistoryStore
 from core.privacy import PrivacyManager
 from core.passwords import PasswordStore
 from core.settings import SettingsManager
-from core.tor_manager import TorManager, TorStatus
+from core.tor_manager import TRANSPORT_LABELS, TorManager, TorStatus
+from core.version import version_string
 from ui.overlay import DelayedLoader, LoadingScreen
-from ui.styles import HACKER_STYLE, blocked_page_html, error_page_html, start_page_html
+from ui.styles import (
+    ACCENT,
+    DANGER,
+    HACKER_STYLE,
+    TEXT_DIM,
+    WARN,
+    blocked_page_html,
+    error_page_html,
+    start_page_html,
+)
 from ui.widgets import create_status_panel, create_top_panel
 
 #: Порт, на который не стоит ни один слушатель: прокси на него блокирует трафик.
@@ -446,10 +456,12 @@ class GhostBrowserWindow(QMainWindow):
         except AttributeError:
             box.setTextFormat(_Qt.RichText)
         box.setIcon(QMessageBox.Icon.NoIcon)
+        from core.version import PRE_RELEASE_NOTICE, about_line
+
         box.setText(
-            "<h3>👻 Ghost Browser</h3>"
+            f"<h3>👻 Ghost Browser {version_string()}</h3>"
             "<p>Браузер на PySide6 с маршрутизацией трафика через Tor.</p>"
-            "<p><b>Статус: демо, в разработке.</b></p>"
+            f"<p><b>{PRE_RELEASE_NOTICE}</b></p>"
         )
         box.setInformativeText(
             "Это учебный проект. Он <b>не даёт 90% анонимности</b> и не заменяет "
@@ -685,9 +697,15 @@ class GhostBrowserWindow(QMainWindow):
         if self.watermark:
             from ui.assets import art_data_uri
 
-            art = art_data_uri(320)
+            art = art_data_uri(480)
             if art:
-                sources["ghost-watermark.js"] = watermark_script(art)
+                try:
+                    opacity = float(self.settings.get("watermark_opacity") or 0.08)
+                except (TypeError, ValueError):
+                    opacity = 0.08
+                sources["ghost-watermark.js"] = watermark_script(
+                    art, opacity=max(0.01, min(0.5, opacity))
+                )
 
         injection = QWebEngineScript.InjectionPoint.DocumentCreation
         world = QWebEngineScript.ScriptWorldId.MainWorld
@@ -813,7 +831,7 @@ class GhostBrowserWindow(QMainWindow):
         view.setUrl(QUrl(target))
 
     def _show_start_page(self, view: QWebEngineView) -> None:
-        from ui.assets import logo_data_uri
+        from ui.assets import art_data_uri, logo_data_uri
 
         view.setProperty("ghost_kind", "start")
         status = self.tor_status
@@ -826,7 +844,12 @@ class GhostBrowserWindow(QMainWindow):
         else:
             line = "Tor не активен — переходы по ссылкам блокируются"
         view.setHtml(
-            start_page_html(logo_data_uri(), line, status.trustworthy),
+            start_page_html(
+                logo_data_uri(),
+                line,
+                status.trustworthy,
+                art_data_uri(480),
+            ),
             QUrl(START_URL),
         )
 
@@ -1092,27 +1115,60 @@ class GhostBrowserWindow(QMainWindow):
     # ==================================================================
     # Статус
     # ==================================================================
+    def _route_indicator(self) -> tuple[str, str]:
+        """Значок у адресной строки: куда реально уходит трафик."""
+        status = self.tor_status
+        if status.trustworthy:
+            return "🧅", ACCENT
+        if self.allow_clearnet and not status.trustworthy:
+            return "⚠", WARN
+        if status.running:
+            return "◍", WARN
+        return "⛔", DANGER
+
     def update_status(self) -> None:
         """Строка состояния из реальных данных, без захардкоженных утверждений."""
-        parts = [self.tor_status.label()]
-        if self._loading:
-            parts.append("⏳ загрузка")
-        parts.append(self.ghost.status_text())
-        parts.append(f"вкладок: {self.tabs.count()}")
-        if self.traffic_blocked:
-            parts.append("⛔ трафик заблокирован")
-        elif self.allow_clearnet and not self.tor_status.trustworthy:
-            parts.append("⚠️ работа БЕЗ Tor: IP виден сайтам")
+        status = self.tor_status
 
+        # Основная строка — состояние Tor; чипы справа — короткая сводка.
+        message = status.label()
+        if self._loading:
+            message += "  ·  загрузка…"
+        if self.traffic_blocked:
+            # Самое важное — в первой строке, а не только в чипе.
+            message += "  ·  ⛔ трафик заблокирован"
+        elif self.allow_clearnet and not status.trustworthy:
+            message += "  ·  ⚠ трафик идёт без Tor"
+        self.status_panel.set_text(message)
+
+        chips: list[tuple[str, str]] = [(f"вкладок {self.tabs.count()}", TEXT_DIM)]
+        if self.ghost.is_active():
+            chips.append(("👻 призрак: следов нет", ACCENT))
+        else:
+            chips.append(("👻 история пишется", WARN))
+        if self.traffic_blocked:
+            chips.append(("⛔ трафик заблокирован", DANGER))
+        elif self.allow_clearnet and not status.trustworthy:
+            chips.append(("⚠ без Tor: IP виден", WARN))
+        elif status.trustworthy:
+            chips.append((TRANSPORT_LABELS.get(status.transport, "Tor"), ACCENT))
         if getattr(self, "_password_wipe_note", ""):
-            parts.append("🔑 " + self._password_wipe_note)
-        self.status_panel.set_text(" | ".join(parts))
-        if self.allow_clearnet and not self.tor_status.trustworthy:
+            chips.append(("🔑 " + self._password_wipe_note, WARN))
+        self.status_panel.set_chips(chips)
+
+        if self.allow_clearnet and not status.trustworthy:
             severity = "warn"
         else:
-            severity = self.tor_status.severity()
+            severity = status.severity()
         self.status_panel.set_severity(severity)
         self.top_panel.ghost_btn.setChecked(self.ghost.is_active())
+
+        # Значок у адресной строки: виден маршрут, не читая строку статуса.
+        icon, color = self._route_indicator()
+        self.top_panel.state_chip.setText(icon)
+        self.top_panel.state_chip.setStyleSheet(
+            f"color: {color}; font-size: 15px; padding: 0 2px;"
+        )
 
     # ==================================================================
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt-хук

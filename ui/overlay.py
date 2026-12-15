@@ -6,33 +6,35 @@
 страниц — сама страница и экран загрузки. Пока грузится, показывается второй;
 это надёжно работает на всех платформах.
 
-Тема всегда тёмная: фон ``#0a0a0f``, неоновый текст.
+Визуально это тот же стиль, что и в окне: почти чёрный фон, неоновый акцент,
+моноширинный шрифт, арт проекта по центру и «живая» анимация многоточия.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ui.assets import art_pixmap
-from ui.styles import SEVERITY_COLORS
+from ui.styles import ACCENT, ACCENT_DIM, BG, PANEL, TEXT_DIM, WARN
 
-BACKGROUND = "#0a0a0f"
-ACCENT = SEVERITY_COLORS["ok"]
+#: Кадры анимации многоточия.
+_DOTS = ("", " ·", " · ·", " · · ·")
 
 
 class LoadingScreen(QWidget):
-    """Тёмный экран с артом и надписью «Загрузка…»."""
+    """Тёмный экран с артом и «ЗАГРУЗКА…» вместо белого мигания страницы."""
 
-    def __init__(self, parent=None, art_width: int = 320) -> None:
+    def __init__(self, parent=None, art_width: int = 300) -> None:
         super().__init__(parent)
         self.setAutoFillBackground(True)
-        self.setStyleSheet(f"background-color: {BACKGROUND};")
+        self.setStyleSheet(f"background-color: {BG};")
+        self._frame = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
         layout.addStretch(1)
 
         self.art = QLabel(self)
@@ -45,27 +47,40 @@ class LoadingScreen(QWidget):
             self.art.setStyleSheet(f"font-size: 72px; color: {ACCENT};")
         layout.addWidget(self.art)
 
-        self.title = QLabel("ЗАГРУЗКА…", self)
+        self.title = QLabel("ЗАГРУЗКА", self)
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title.setStyleSheet(
-            f"color: {ACCENT}; font-family: monospace; font-size: 15px;"
-            "letter-spacing: 3px;"
+            f"color: {ACCENT}; font-family: monospace; font-size: 14px;"
+            "letter-spacing: 4px;"
         )
         layout.addWidget(self.title)
 
         self.hint = QLabel("", self)
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hint.setStyleSheet("color: #5f8f70; font-family: monospace; font-size: 11px;")
+        self.hint.setStyleSheet(f"color: {TEXT_DIM}; font-family: monospace; font-size: 11px;")
         layout.addWidget(self.hint)
 
         layout.addStretch(1)
 
+        # Анимация многоточия: экран не выглядит «зависшим».
+        self._timer = QTimer(self)
+        self._timer.setInterval(320)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+    def _tick(self) -> None:
+        self._frame = (self._frame + 1) % len(_DOTS)
+        self.title.setText(f"ЗАГРУЗКА{_DOTS[self._frame]}")
+
     def set_hint(self, text: str) -> None:
-        """Подпись под надписью загрузки (например, адрес или причина)."""
+        """Подпись под надписью загрузки (например, адрес)."""
         self.hint.setText(text)
 
     def set_title(self, text: str) -> None:
         self.title.setText(text)
+
+    def stop_animation(self) -> None:
+        self._timer.stop()
 
 
 class DelayedLoader:
@@ -99,45 +114,72 @@ class DelayedLoader:
         self._hide()
 
 
-def splash_pixmap(width: int = 640, height: int = 460) -> QPixmap:
-    """Собрать картинку сплэша: тёмный фон, арт, название и «ЗАГРУЗКА…»."""
+def splash_pixmap(width: int = 640, height: int = 470, version: str = "") -> QPixmap:
+    """Собрать сплэш: тёмный фон в сетку, арт, название, версия и подпись."""
     canvas = QPixmap(width, height)
-    canvas.fill(QColor(BACKGROUND))
+    canvas.fill(QColor(BG))
 
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-    # Рамка в стиле терминала.
-    painter.setPen(QColor(ACCENT))
+    # Сетка в стиле терминала.
+    painter.setPen(QPen(QColor(0, 255, 65, 14), 1))
+    for x in range(0, width, 26):
+        painter.drawLine(x, 0, x, height)
+    for y in range(0, height, 26):
+        painter.drawLine(0, y, width, y)
+
+    # Рамка и акцентная линия снизу.
+    painter.setPen(QPen(QColor(ACCENT_DIM), 1))
     painter.drawRect(1, 1, width - 2, height - 2)
+    painter.setPen(QPen(QColor(ACCENT), 2))
+    painter.drawLine(30, height - 34, width - 30, height - 34)
 
     art = art_pixmap(280)
-    top = 28
+    top = 30
     if art is not None:
         scaled = art.scaledToWidth(
-            min(280, width - 80), Qt.TransformationMode.SmoothTransformation
+            min(260, width - 80), Qt.TransformationMode.SmoothTransformation
         )
         painter.drawPixmap((width - scaled.width()) // 2, top, scaled)
-        top += scaled.height() + 18
+        top += scaled.height() + 20
     else:
-        top += 80
+        top += 90
 
     painter.setPen(QColor(ACCENT))
-    title_font = QFont("monospace", 22, QFont.Weight.Bold)
+    title_font = QFont("monospace", 21, QFont.Weight.Bold)
     title_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 4)
     painter.setFont(title_font)
-    painter.drawText(0, top, width, 34, Qt.AlignmentFlag.AlignHCenter, "GHOST BROWSER")
+    painter.drawText(0, top, width, 32, Qt.AlignmentFlag.AlignHCenter, "GHOST BROWSER")
 
-    painter.setFont(QFont("monospace", 11))
-    painter.setPen(QColor("#5f8f70"))
+    painter.setFont(QFont("monospace", 10))
+    painter.setPen(QColor(TEXT_DIM))
     painter.drawText(
         0,
-        top + 42,
+        top + 38,
         width,
         20,
         Qt.AlignmentFlag.AlignHCenter,
-        "ЗАГРУЗКА…  ·  Tor, приватность, тёмная тема",
+        "Tor  ·  приватность  ·  тёмная тема",
+    )
+
+    # Версия и статус pre-release — чтобы не было иллюзий о стабильности.
+    if version:
+        painter.setPen(QColor(WARN))
+        painter.drawText(
+            0, top + 62, width, 18,
+            Qt.AlignmentFlag.AlignHCenter, f"версия {version}",
+        )
+
+    painter.setPen(QColor(ACCENT))
+    painter.drawText(
+        0,
+        height - 26,
+        width,
+        18,
+        Qt.AlignmentFlag.AlignHCenter,
+        "ЗАГРУЗКА…",
     )
 
     painter.end()

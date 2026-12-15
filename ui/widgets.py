@@ -1,13 +1,14 @@
 """Виджеты верхней панели и строки состояния.
 
-Отличия от исходной версии:
+Визуальный стиль: тёмная панель, моноширинный шрифт, тонкие рамки,
+неоново-зелёный акцент. Строка состояния разделена на «чипы» — состояние
+Tor, призрак, вкладки, блокировка трафика — чтобы читалось с одного взгляда.
 
-* добавлен индикатор состояния Tor с тремя цветами (зелёный — подтверждён,
-  жёлтый — запущен без подтверждения, красный — не работает);
-* добавлена кнопка «Проверить Tor» и чекбокс «Разрешить без Tor»;
-* кнопки, у которых обработчик отсутствует, отключаются, а не молча ничего
-  не делают (раньше, например, ``add_new_tab`` вызывался через
-  ``clicked(bool)`` и получал ``False`` первым аргументом).
+Публичный интерфейс панелей (используется окном):
+
+* ``top_panel.url_bar``, ``.ghost_btn``, ``.tor_btn``, ``.clearnet_box``,
+  ``.clear_btn``, ``.state_chip``
+* ``status_panel.set_text()``, ``.set_severity()``, ``.set_chips()``
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -22,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.styles import SEVERITY_COLORS
+from ui.styles import ACCENT_DIM, BORDER, SEVERITY_COLORS, SURFACE, TEXT, TEXT_DIM, WARN
 
 
 def _connect(button: QPushButton, handler) -> None:
@@ -37,55 +39,87 @@ def _connect(button: QPushButton, handler) -> None:
         button.setToolTip("Обработчик не реализован")
 
 
+def _separator() -> QFrame:
+    """Вертикальная черта-разделитель в панели."""
+    line = QFrame()
+    line.setFrameShape(QFrame.Shape.VLine)
+    line.setFixedWidth(1)
+    line.setStyleSheet(f"background-color: {BORDER}; border: none;")
+    return line
+
+
+def _nav_button(text: str, tooltip: str, handler) -> QPushButton:
+    """Компактная кнопка навигации со значком."""
+    button = QPushButton(text)
+    button.setObjectName("navButton")
+    button.setToolTip(tooltip)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    _connect(button, handler)
+    return button
+
+
 def create_top_panel(parent) -> QWidget:
     """Верхняя панель: навигация, адресная строка, переключатели."""
     panel = QWidget()
     panel.setObjectName("topPanel")
-    panel.setStyleSheet("background-color: #1a1a2e; padding: 5px;")
     layout = QHBoxLayout(panel)
-    layout.setContentsMargins(10, 5, 10, 5)
+    layout.setContentsMargins(10, 7, 10, 7)
     layout.setSpacing(6)
 
-    # Логотип проекта слева от кнопок навигации.
+    # Логотип и разделитель — визуальный «якорь» панели.
     from ui.assets import logo_pixmap
 
     logo = QLabel()
-    pixmap = logo_pixmap(26)
+    pixmap = logo_pixmap(24)
     if pixmap is not None:
         logo.setPixmap(pixmap)
         logo.setToolTip("Ghost Browser")
-        layout.addWidget(logo)
-        panel.logo = logo
+    else:
+        logo.setText("👻")
+        logo.setStyleSheet("font-size: 16px;")
+    layout.addWidget(logo)
+    panel.logo = logo
+    layout.addWidget(_separator())
 
-    back_btn = QPushButton("◀")
-    _connect(back_btn, getattr(parent, "go_back", None))
-    forward_btn = QPushButton("▶")
-    _connect(forward_btn, getattr(parent, "go_forward", None))
-    refresh_btn = QPushButton("⟳")
-    _connect(refresh_btn, getattr(parent, "refresh", None))
-    home_btn = QPushButton("🏠")
-    _connect(home_btn, getattr(parent, "go_home", None))
+    back_btn = _nav_button("◀", "Назад (Alt+←)", getattr(parent, "go_back", None))
+    forward_btn = _nav_button("▶", "Вперёд (Alt+→)", getattr(parent, "go_forward", None))
+    refresh_btn = _nav_button("⟳", "Обновить (Ctrl+R)", getattr(parent, "refresh", None))
+    home_btn = _nav_button("🏠", "Домой (Alt+Home)", getattr(parent, "go_home", None))
+
+    # Индикатор состояния соединения прямо перед адресной строкой.
+    state_chip = QLabel("⛔")
+    state_chip.setObjectName("stateChip")
+    state_chip.setToolTip("Состояние маршрута через Tor")
+    panel.state_chip = state_chip
 
     url_bar = QLineEdit()
-    url_bar.setPlaceholderText("Введите URL и нажмите Enter…")
+    url_bar.setObjectName("urlBar")
+    url_bar.setPlaceholderText("Адрес или поисковый запрос…")
+    url_bar.setClearButtonEnabled(True)
     if callable(getattr(parent, "navigate", None)):
         url_bar.returnPressed.connect(parent.navigate)
 
-    new_tab_btn = QPushButton("➕")
-    _connect(new_tab_btn, getattr(parent, "add_new_tab", None))
+    new_tab_btn = _nav_button("➕", "Новая вкладка (Ctrl+T)", getattr(parent, "add_new_tab", None))
 
     ghost_btn = QPushButton("👻 Призрак")
     ghost_btn.setCheckable(True)
+    ghost_btn.setToolTip("Призрачный режим: не писать историю (Ctrl+G)")
+    ghost_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     _connect(ghost_btn, getattr(parent, "toggle_ghost", None))
 
-    clear_btn = QPushButton("🧹 Очистить")
-    clear_btn.setStyleSheet("background-color: #ff0040; color: white;")
-    _connect(clear_btn, getattr(parent, "clear_all", None))
-
-    tor_btn = QPushButton("🔄 Проверить Tor")
+    tor_btn = QPushButton("🧅 Tor")
+    tor_btn.setObjectName("primaryButton")
+    tor_btn.setToolTip("Проверить Tor и переподключиться (Ctrl+Shift+R)")
+    tor_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     _connect(tor_btn, getattr(parent, "recheck_tor", None))
 
-    clearnet_box = QCheckBox("Разрешить без Tor")
+    clear_btn = QPushButton("🧹")
+    clear_btn.setObjectName("dangerButton")
+    clear_btn.setToolTip("Очистить следы Ghost Browser (Ctrl+Shift+Delete)")
+    clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    _connect(clear_btn, getattr(parent, "clear_all", None))
+
+    clearnet_box = QCheckBox("без Tor")
     clearnet_box.setToolTip(
         "Снять блокировку трафика, когда Tor не работает.\n"
         "Ваш реальный IP станет виден сайтам. По умолчанию выключено."
@@ -99,6 +133,7 @@ def create_top_panel(parent) -> QWidget:
     layout.addWidget(forward_btn)
     layout.addWidget(refresh_btn)
     layout.addWidget(home_btn)
+    layout.addWidget(state_chip)
     layout.addWidget(url_bar, 1)
     layout.addWidget(new_tab_btn)
     layout.addWidget(ghost_btn)
@@ -114,34 +149,68 @@ def create_top_panel(parent) -> QWidget:
     return panel
 
 
+def _chip(text: str, color: str) -> QLabel:
+    """Небольшая цветная «таблетка» для строки состояния."""
+    label = QLabel(text)
+    label.setStyleSheet(
+        f"color: {color};"
+        f"background-color: {SURFACE};"
+        f"border: 1px solid {BORDER};"
+        "border-radius: 8px;"
+        "padding: 1px 8px;"
+        "font-size: 10.5px;"
+    )
+    return label
+
+
 def create_status_panel(parent) -> QWidget:
-    """Строка состояния с цветным индикатором Tor."""
+    """Строка состояния: индикатор, текст и чипы справа."""
     panel = QWidget()
-    panel.setStyleSheet("background-color: #1a1a2e; padding: 2px;")
+    panel.setObjectName("statusPanel")
     layout = QHBoxLayout(panel)
-    layout.setContentsMargins(10, 2, 10, 2)
+    layout.setContentsMargins(10, 3, 10, 3)
     layout.setSpacing(8)
 
     indicator = QLabel("●")
-    indicator.setStyleSheet(f"color: {SEVERITY_COLORS['error']}; font-size: 15px;")
+    indicator.setObjectName("severityDot")
+    indicator.setStyleSheet(f"color: {SEVERITY_COLORS['error']};")
 
     label = QLabel("Состояние Tor ещё не проверено")
-    label.setStyleSheet("color: #00ff41; font-size: 11px;")
-    label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    label.setObjectName("statusText")
+    label.setStyleSheet(f"color: {TEXT};")
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    chips = QWidget()
+    chips_layout = QHBoxLayout(chips)
+    chips_layout.setContentsMargins(0, 0, 0, 0)
+    chips_layout.setSpacing(6)
 
     layout.addWidget(indicator)
     layout.addWidget(label, 1)
+    layout.addWidget(chips)
 
     def set_severity(severity: str) -> None:
         color = SEVERITY_COLORS.get(severity, SEVERITY_COLORS["error"])
-        indicator.setStyleSheet(f"color: {color}; font-size: 15px;")
+        indicator.setStyleSheet(f"color: {color};")
 
     def set_text(text: str) -> None:
         label.setText(text)
 
+    def set_chips(items) -> None:
+        """Перерисовать чипы: список пар ``(текст, цвет)``."""
+        while chips_layout.count():
+            item = chips_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for text, color in items:
+            chips_layout.addWidget(_chip(text, color))
+
     panel.indicator = indicator
     panel.label = label
+    panel.chips = chips
     panel.set_severity = set_severity
     panel.set_text = set_text
+    panel.set_chips = set_chips
     return panel
