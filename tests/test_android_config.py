@@ -267,3 +267,11 @@ class TestAndroidNavigation(unittest.TestCase):
         решил и в проекте оставаться не должен.
         """
         self.assertNotIn("LAYER_TYPE_SOFTWARE", self.activity)
+
+    def test_stale_error_is_cleared_on_local_pages(self) -> None:
+        """Заслуженная мелочь с телефона: после блокировки в статусе висела
+        ошибка прошлого перехода."""
+        for method in ("startPage", "showBlocked"):
+            body = self.activity.split(f"private fun {method}()", 1)
+            self.assertEqual(len(body), 2, f"нет метода {method}")
+            self.assertIn("lastError = \"\"", body[1][:400], f"{method} не сбрасывает ошибку")

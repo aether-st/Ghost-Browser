@@ -503,11 +503,13 @@ class MainActivity : Activity() {
     }
 
     private fun startPage() {
+        lastError = ""   // на локальных страницах прошлая ошибка неактуальна
         web.loadDataWithBaseURL(null, pageHtml(START_HTML), "text/html", "utf-8", null)
         urlBar.setText("")
     }
 
     private fun showBlocked() {
+        lastError = ""   // показываем причину блокировки, а не старую ошибку загрузки
         val extra = if (state.route == TorRoute.UNSUPPORTED) {
             "<div class=\"box w\">" + getString(R.string.hint_unsupported) + "</div>"
         } else {
