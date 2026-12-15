@@ -198,3 +198,37 @@ class TestHonestStatusOnAndroid(unittest.TestCase):
 
     def test_tor_route_is_logged(self) -> None:
         self.assertIn("Log.i(TAG", self.activity)
+
+
+class TestStatusRowCannotExplode(unittest.TestCase):
+    """Страж от бага: нижняя панель вырастала на две трети экрана.
+
+    Что происходило: чипы («PRE-RELEASE…», «следов нет») занимали всю ширину,
+    текст статуса с весом 1 сжимался до 1 пикселя, длинная строка переносилась
+    по одной букве — и нижняя панель вырастала до 1092 px из 1612 (68% экрана).
+    Найдено на реальном телефоне TECNO BG6. Лечится тем, что и статус, и чипы
+    строго однострочные, а чип ограничен по ширине.
+    """
+
+    def setUp(self) -> None:
+        self.activity = read(MAIN_ACTIVITY)
+        self.theme = read(MAIN_ACTIVITY.with_name("Theme.kt"))
+
+    def test_status_text_is_single_line(self) -> None:
+        self.assertIn("maxLines = 1", self.activity)
+        self.assertIn("ellipsize = TextUtils.TruncateAt.END", self.activity)
+
+    def test_chips_are_single_line(self) -> None:
+        self.assertIn("maxLines = 1", self.theme)
+        self.assertIn("TruncateAt.END", self.theme)
+
+    def test_chip_width_is_limited(self) -> None:
+        """Один чип не должен занимать всю строку целиком."""
+        self.assertIn("maxWidth", self.theme)
+
+    def test_pre_release_chip_is_short(self) -> None:
+        """Длинная подпись в строке статуса — причина переноса."""
+        strings = read(ANDROID / "app" / "src" / "main" / "res" / "values" / "strings.xml")
+        match = re.search(r'<string name="pre_release">([^<]*)</string>', strings)
+        self.assertIsNotNone(match, "нет строки pre_release")
+        self.assertLess(len(match.group(1)), 24, "чип pre-release снова слишком длинный")

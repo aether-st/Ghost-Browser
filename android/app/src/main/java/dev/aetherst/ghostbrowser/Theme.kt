@@ -72,7 +72,13 @@ fun Context.navButton(label: String, onClick: () -> Unit): TextView =
         setOnClickListener { onClick() }
     }
 
-/** «Таблетка» состояния в нижней строке. */
+/**
+ * «Таблетка» состояния в нижней строке.
+ *
+ * Обязательно одна строка: чипы делят строку со статусом, и если разрешить
+ * перенос, статус сжимается до пикселя, а его текст разворачивается по буквам —
+ * нижняя панель вырастает на две трети экрана (реальный баг на телефоне).
+ */
 fun Context.chip(label: String, color: Int): TextView =
     TextView(this).apply {
         text = label
@@ -81,4 +87,7 @@ fun Context.chip(label: String, color: Int): TextView =
         setTextColor(color)
         background = rounded(Palette.SURFACE, Palette.BORDER, 8, context = this@chip)
         setPadding(dp(8), dp(2), dp(8), dp(2))
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        maxWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt()
     }

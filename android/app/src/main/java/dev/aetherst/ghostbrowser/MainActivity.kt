@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Log
 import android.graphics.Typeface
 import android.os.Bundle
+import android.text.TextUtils
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -243,8 +244,19 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setTextColor(Palette.TEXT)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            // ВАЖНО: строго одна строка. Иначе при нехватке ширины TextView
+            // сжимается до нескольких пикселей и переносит текст по буквам —
+            // строка статуса вырастала на 1000+ пикселей (две трети экрана).
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
 
         row.addView(statusDot)
         row.addView(statusText)

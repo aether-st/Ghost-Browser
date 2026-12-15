@@ -18,5 +18,5 @@
     <string name="chip_blocked">⛔ трафик заблокирован</string>
     <string name="chip_ghost">👻 следов нет</string>
     <string name="chip_clearnet">⚠ без Tor</string>
-    <string name="pre_release">PRE-RELEASE 0.9.0: баги ожидаемы</string>
+    <string name="pre_release">PRE-RELEASE 0.9.0</string>
 </resources>
