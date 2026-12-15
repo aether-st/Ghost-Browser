@@ -18,7 +18,8 @@
 > Если нужна настоящая анонимность — используйте
 > [Tor Browser](https://www.torproject.org/).
 
-[Документация](docs/README.md) · [Ограничения](docs/LIMITATIONS.md) ·
+[Документация](docs/README.md) · [Документация онлайн](https://aether-st.github.io/Ghost-Browser/) ·
+[Ограничения](docs/LIMITATIONS.md) ·
 [Известные проблемы](docs/KNOWN_ISSUES.md) · [Android](docs/ANDROID.md) ·
 [Google Play](docs/PLAY_STORE.md) · [Changelog](CHANGELOG.md)
 
@@ -45,7 +46,7 @@
 ## Быстрый старт (Linux)
 
 ```bash
-git clone https://github.com/aether-st/ghost-browser.git
+git clone https://github.com/aether-st/Ghost-Browser.git
 cd ghost-browser
 
 python3 -m venv .venv && source .venv/bin/activate

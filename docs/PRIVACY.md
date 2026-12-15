@@ -5,8 +5,10 @@
 
 Этот документ нужен в том числе для публикации Android-версии в Google Play:
 магазин требует указывать политику конфиденциальности по публичной ссылке.
-Текст можно разместить на `https://aether-st.github.io/ghost-browser/privacy`
-(файл `docs/PRIVACY.md` при включённом GitHub Pages).
+
+**Публичный адрес этой политики:**
+<https://aether-st.github.io/Ghost-Browser/PRIVACY.html>
+(GitHub Pages публикует каталог `docs/` из ветки `main`.)
 
 ---
 

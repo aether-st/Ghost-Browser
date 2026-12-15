@@ -40,9 +40,10 @@
 
 1. **Аккаунт разработчика Google Play** — разовая оплата $25, верификация
    личности (для организации — данные юрлица).
-2. **Публичная ссылка на политику конфиденциальности.** Проще всего включить
-   GitHub Pages на репозитории студии: тогда `docs/PRIVACY.md` станет
-   `https://aether-st.github.io/ghost-browser/PRIVACY`.
+2. **Публичная ссылка на политику конфиденциальности** — уже работает:
+   <https://aether-st.github.io/Ghost-Browser/PRIVACY.html>
+   (GitHub Pages включён для каталога `docs/` ветки `main`).
+   Эту ссылку и нужно указать в Play Console.
 3. **Ключ подписи** (upload key) — создать и **надёжно сохранить**:
    ```bash
    ./scripts/make_upload_key.sh
