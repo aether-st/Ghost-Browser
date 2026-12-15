@@ -232,3 +232,38 @@ class TestStatusRowCannotExplode(unittest.TestCase):
         match = re.search(r'<string name="pre_release">([^<]*)</string>', strings)
         self.assertIsNotNone(match, "нет строки pre_release")
         self.assertLess(len(match.group(1)), 24, "чип pre-release снова слишком длинный")
+
+
+class TestAndroidNavigation(unittest.TestCase):
+    """Навигация на Android: возможность вернуться и отсутствие костылей.
+
+    На реальном устройстве выяснилось: со страницы ошибки или заглушки вернуться
+    было **нечем** — кнопки «домой» не существовало, а адресная строка хранила
+    неудачный адрес. Пользователь оставался на тёмном экране ошибки.
+    """
+
+    def setUp(self) -> None:
+        self.activity = read(MAIN_ACTIVITY)
+        self.strings = read(
+            ANDROID / "app" / "src" / "main" / "res" / "values" / "strings.xml"
+        )
+
+    def test_home_button_exists(self) -> None:
+        self.assertIn("btn_home", self.strings)
+        self.assertIn("R.string.btn_home", self.activity)
+
+    def test_home_action_returns_to_start_page(self) -> None:
+        self.assertIn("fun goHome()", self.activity)
+        self.assertIn("startPage()", self.activity)
+
+    def test_error_page_mentions_home_button(self) -> None:
+        self.assertIn("btn_home", self.strings)
+        self.assertIn("goHome", self.activity)
+
+    def test_no_software_rendering_hack(self) -> None:
+        """Отладочный LAYER_TYPE_SOFTWARE убран: он менял рендеринг в отладке.
+
+        Костыль добавлялся, чтобы screencap захватывал WebView, но задачу не
+        решил и в проекте оставаться не должен.
+        """
+        self.assertNotIn("LAYER_TYPE_SOFTWARE", self.activity)

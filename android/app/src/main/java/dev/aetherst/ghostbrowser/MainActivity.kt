@@ -3,7 +3,6 @@ package dev.aetherst.ghostbrowser
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.util.Log
 import android.graphics.Typeface
@@ -171,6 +170,8 @@ class MainActivity : Activity() {
         row.addView(navButton(getString(R.string.btn_back)) { if (web.canGoBack()) web.goBack() })
         row.addView(navButton(getString(R.string.btn_forward)) { if (web.canGoForward()) web.goForward() })
         row.addView(navButton(getString(R.string.btn_reload)) { web.reload() })
+        // Без кнопки «домой» со страницы ошибки или заглушки вернуться нечем.
+        row.addView(navButton(getString(R.string.btn_home)) { goHome() })
 
         urlBar = EditText(this).apply {
             hint = getString(R.string.url_hint)
@@ -297,16 +298,6 @@ class MainActivity : Activity() {
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, false)
-        }
-
-        // В отладочной сборке включаем программный рендеринг: аппаратный слой
-        // WebView не попадает в снимки экрана (adb screencap) — на телефоне и в
-        // эмуляторе страница выглядит чёрной. Это нужно для скриншотов в магазин.
-        // На релиз не влияет: там рендеринг аппаратный.
-        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (debuggable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            Log.i(TAG, "отладочная сборка: WebView переведён на программный рендеринг (для скриншотов)")
         }
 
         web.webViewClient = object : WebViewClient() {
@@ -504,6 +495,13 @@ class MainActivity : Activity() {
     private fun encode(value: String): String =
         java.net.URLEncoder.encode(value, "UTF-8")
 
+    /** Вернуться на стартовую: единственный способ выйти со страницы ошибки. */
+    private fun goHome() {
+        lastError = ""
+        urlBar.setText("")
+        if (trafficBlocked()) showBlocked() else startPage()
+    }
+
     private fun startPage() {
         web.loadDataWithBaseURL(null, pageHtml(START_HTML), "text/html", "utf-8", null)
         urlBar.setText("")
@@ -664,7 +662,8 @@ class MainActivity : Activity() {
           <b>Причина:</b> __REASON__
         </div>
         <div class="box">
-          Если Orbot ещё подключается — подождите и нажмите ⟳.
+          Если Orbot ещё подключается — подождите и нажмите ⟳.<br>
+          Вернуться на стартовую страницу — кнопка <code>🏠</code>.
         </div>
     """
 }

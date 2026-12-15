@@ -5,6 +5,7 @@
     <string name="btn_back">◀</string>
     <string name="btn_forward">▶</string>
     <string name="btn_reload">⟳</string>
+    <string name="btn_home">🏠</string>
     <string name="btn_tor">🧅 Tor</string>
     <string name="btn_clearnet">без Tor</string>
     <string name="btn_orbot">Открыть Orbot</string>
