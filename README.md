@@ -18,7 +18,7 @@
 > Если нужна настоящая анонимность — используйте
 > [Tor Browser](https://www.torproject.org/).
 
-[Документация](docs/README.md) · [Документация онлайн](https://aether-st.github.io/Ghost-Browser/) ·
+[Документация](docs/README.md) · [Документация онлайн](https://aetherst.ru/Ghost-Browser/) ·
 [Ограничения](docs/LIMITATIONS.md) ·
 [Известные проблемы](docs/KNOWN_ISSUES.md) · [Android](docs/ANDROID.md) ·
 [Google Play](docs/PLAY_STORE.md) · [Changelog](CHANGELOG.md)

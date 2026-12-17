@@ -7,7 +7,7 @@
 магазин требует указывать политику конфиденциальности по публичной ссылке.
 
 **Публичный адрес этой политики:**
-<https://aether-st.github.io/Ghost-Browser/PRIVACY.html>
+<https://aetherst.ru/Ghost-Browser/PRIVACY.html>
 (GitHub Pages публикует каталог `docs/` из ветки `main`.)
 
 ---
