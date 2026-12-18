@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -199,3 +200,50 @@ class TestSingleEntryPoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class Qt6PageViewGuard(unittest.TestCase):
+    """В Qt6 у ``QWebEnginePage`` нет метода ``view()`` — он был только в Qt5.
+
+    Хук ``acceptNavigationRequest`` вызывал ``self.view()`` и падал с
+    ``AttributeError`` прямо в обработчике навигации: ссылка не открывалась,
+    а в консоль летел traceback Qt. Тест читает исходник и не даёт вернуться
+    к вызову метода, которого у класса нет.
+    """
+
+    def test_ghost_web_page_defines_view(self):
+        source = (PROJECT_ROOT / "core" / "browser.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        page = next(
+            (
+                node
+                for node in tree.body
+                if isinstance(node, ast.ClassDef) and node.name == "GhostWebPage"
+            ),
+            None,
+        )
+        self.assertIsNotNone(page, "класс GhostWebPage не найден в core/browser.py")
+        assert page is not None
+
+        methods = {node.name for node in page.body if isinstance(node, ast.FunctionDef)}
+        calls_self_view = [
+            node
+            for node in ast.walk(page)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "view"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "self"
+        ]
+
+        if calls_self_view:
+            self.assertIn(
+                "view",
+                methods,
+                "GhostWebPage вызывает self.view(), но не определяет его: "
+                "в Qt6 у QWebEnginePage такого метода нет",
+            )
+        self.assertIn(
+            "_view",
+            source,
+            "страница должна сама хранить ссылку на представление",
+        )

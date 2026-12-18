@@ -50,6 +50,18 @@ def apply_environment(settings) -> list[str]:
     combined = " ".join([existing, *flags]).strip()
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = combined
 
+    # Qt на Linux с включённым AT-SPI заваливает консоль одинаковыми строками
+    # «qt.accessibility.atspi: Received text event for invalid interface»: мост
+    # доступности получает события для объектов, у которых уже нет интерфейса.
+    # Это шум, а не ошибка, но он мешает читать настоящие сообщения.
+    # Гасим ТОЛЬКО эту категорию и не трогаем саму доступность: правила
+    # пользователя сохраняются, наше добавляется к ним.
+    rules = os.environ.get("QT_LOGGING_RULES", "").strip()
+    if "qt.accessibility.atspi" not in rules:
+        os.environ["QT_LOGGING_RULES"] = ";".join(
+            part for part in (rules, "qt.accessibility.atspi=false") if part
+        )
+
     # ВАЖНО: QTWEBENGINE_DISABLE_SANDBOX здесь не выставляется вообще.
     # Qt проверяет сам факт наличия этой переменной (а не её значение), поэтому
     # даже `QTWEBENGINE_DISABLE_SANDBOX=0` отключает песочницу Chromium —
