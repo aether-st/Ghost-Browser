@@ -7,9 +7,21 @@
 WebGL, шрифты, таймзону, разрешение экрана и ``navigator`` речи не шло.
 
 Честно о результате: Qt WebEngine (Chromium без патчей Tor Browser) остаётся
-хорошо различимым. Подмена одного User-Agent не делает вас «как все» — она
-скорее выделяет вас среди настоящих Chrome/Firefox. Настоящую защиту от
-fingerprinting даёт Tor Browser, а не этот модуль.
+хорошо различимым. Никакая правка одной строки User-Agent этого не меняет —
+настоящую защиту от fingerprinting даёт Tor Browser, а не этот модуль.
+
+Почему User-Agent больше не выбирается случайно
+-----------------------------------------------
+В прежнем списке было две строки Firefox, а движок — Chromium (Qt WebEngine).
+Браузер, который *представляется* Firefox, но ведёт себя как Chromium,
+отличается от всех сразу: его выдают ``navigator.userAgentData``, объект
+``window.chrome``, Client Hints и поведение движка. Случайный выбор из четырёх
+строк делал каждого пользователя уникальным — то есть ровно наоборот цели.
+
+Теперь User-Agent **один для всех** и совпадает с движком: берём строку самого
+Qt WebEngine и убираем из неё маркер ``QtWebEngine/<версия>``, по которому нас
+видно как «не обычный Chrome». Версия Chromium остаётся настоящей, поэтому она
+сходится с Client Hints и с возможностями движка.
 
 Что модуль делает полезного
 ---------------------------
@@ -20,19 +32,30 @@ fingerprinting даёт Tor Browser, а не этот модуль.
 
 from __future__ import annotations
 
-import random
+import re
 
-#: Актуальные на момент написания связки «ОС + движок».
-#: Важно: UA должен соответствовать платформе, иначе он сам становится
-#: уникальным маркером (Linux-браузер с UA от macOS — красный флаг).
-USER_AGENTS: tuple[str, ...] = (
+#: Маркер движка, по которому нас отличают от обычного Chrome.
+QT_ENGINE_MARKER = re.compile(r"\s*QtWebEngine/[\d.]+")
+
+#: Запасная строка, если движок не отдал User-Agent: обычный Linux Chrome.
+FALLBACK_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/130.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
-    "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
+    "Chrome/140.0.0.0 Safari/537.36"
 )
+
+
+def sanitize_user_agent(engine_user_agent: str | None) -> str:
+    """Убрать из User-Agent движка маркер QtWebEngine.
+
+    Версию Chrome не подменяем: она должна совпадать с движком, иначе строка
+    начнёт противоречить Client Hints и возможностям браузера.
+
+    >>> sanitize_user_agent("Mozilla/5.0 QtWebEngine/6.140.0 Chrome/140.0.0.0")
+    'Mozilla/5.0 Chrome/140.0.0.0'
+    """
+    cleaned = QT_ENGINE_MARKER.sub("", str(engine_user_agent or ""))
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned or FALLBACK_USER_AGENT
 
 
 def webrtc_hardening_script() -> str:
@@ -97,22 +120,21 @@ def permission_deny_script() -> str:
 
 
 class FingerprintManager:
-    """Подбор User-Agent для профиля.
+    """Согласованный User-Agent вместо случайных подмен.
 
     В отличие от прежней версии, метод :meth:`apply` принимает профиль явно:
     менять UA у уже созданного ``defaultProfile`` бессмысленно, потому что
     страницы к этому моменту могли уже отправить запросы.
     """
 
-    def __init__(self, user_agents: tuple[str, ...] = USER_AGENTS) -> None:
-        self.user_agents = user_agents
-
-    def random_user_agent(self) -> str:
-        return random.choice(self.user_agents)
-
     def apply(self, profile, user_agent: str | None = None) -> str:
-        """Выставить User-Agent на **новом** профиле. Возвращает выбранный UA."""
-        chosen = user_agent or self.random_user_agent()
+        """Выставить User-Agent на **новом** профиле. Возвращает итоговую строку.
+
+        По умолчанию берём строку самого движка и убираем маркер QtWebEngine.
+        Мы намеренно **не** выдаём каждому пользователю свою строку: уникальный
+        User-Agent — это ещё один признак, по которому нас отличают.
+        """
+        chosen = user_agent or sanitize_user_agent(profile.httpUserAgent())
         profile.setHttpUserAgent(chosen)
         return chosen
 
@@ -122,8 +144,9 @@ class FingerprintManager:
         return (
             "Не маскируется: canvas, WebGL, аудио-отпечаток, список шрифтов,\n"
             "таймзона и язык, разрешение экрана и глубина цвета, поведение\n"
-            "мыши и клавиатуры. Даже с подменённым User-Agent вы остаётесь\n"
-            "отличимы. Для реальной защиты нужен Tor Browser."
+            "мыши и клавиатуры. User-Agent у нас теперь одинаковый у всех и\n"
+            "совпадает с движком, но это лишь убирает лишний признак — сам\n"
+            "отпечаток остаётся. Для реальной защиты нужен Tor Browser."
         )
 
 
