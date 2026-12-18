@@ -101,7 +101,7 @@ def apply_dark_palette(app) -> None:
 
 def doctor() -> int:
     """Показать реальное состояние окружения. Код возврата 0, если Tor есть."""
-    from core import paths
+    from core import paths, sandbox
     from core.anonymity_check import AnonymityCheck
     from core.fingerprint import FingerprintManager
     from core.settings import SettingsManager
@@ -127,6 +127,12 @@ def doctor() -> int:
     print(tor.describe_environment())
     print(f"Состояние: {status.label()}")
     print(f"Подробности: {status.detail}")
+
+    print("\n[Песочница Chromium]")
+    print(sandbox.describe())
+    if sandbox.userns_available() is not True:
+        print()
+        print(sandbox.advice())
 
     print("\n[Ограничения маскировки]")
     print(FingerprintManager.limitations())
@@ -194,8 +200,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    from core import sandbox
     from core.browser import GhostBrowserWindow
     from core.tor_manager import TorManager
+
+    # Песочница Chromium строится на user-неймспейсах. Если система их
+    # запрещает (Ubuntu 23.10+ с AppArmor), Qt WebEngine может упасть с SIGTRAP
+    # без внятного сообщения — предупреждаем заранее.
+    if sandbox.userns_available() is False:
+        print()
+        print("! " * 31)
+        print("ВНИМАНИЕ: песочница Chromium недоступна на этой системе.")
+        print(sandbox.advice())
+        print("! " * 31)
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
     app.setApplicationName("Ghost Browser")
