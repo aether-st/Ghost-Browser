@@ -97,6 +97,21 @@ class TestAdvice(unittest.TestCase):
         self.assertIn("/usr/bin/python3.12", profile)
         self.assertIn("flags=(unconfined)", profile)
 
+    def test_profile_uses_resolved_path(self) -> None:
+        """AppArmor применяет профиль к реальному файлу, а не к симлинку.
+
+        Pyenv подставляет ``bin/python3``, ядро запускает ``bin/python3.12`` —
+        с неразрешённым путём профиль не подхватится и падение останется.
+        """
+        with TemporaryDirectory() as tmp:
+            real = Path(tmp) / "python3.12"
+            real.write_text("", encoding="utf-8")
+            link = Path(tmp) / "python3"
+            link.symlink_to(real)
+            profile = sandbox.apparmor_profile(str(link))
+            self.assertIn(str(real), profile)
+            self.assertNotIn(f"profile ghost-browser {link} ", profile)
+
     def test_advice_explains_the_symptom(self) -> None:
         """Пользователь ищет по тексту ошибки — она должна быть в подсказке."""
         self.assertIn("SIGTRAP", sandbox.advice())

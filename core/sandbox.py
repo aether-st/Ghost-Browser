@@ -16,6 +16,7 @@ Qt WebEngine печатает «No usable sandbox!» и в зависимост�
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -83,8 +84,12 @@ def apparmor_profile(interpreter: str | None = None) -> str:
     Профиль разрешает только создание user-неймспейса и оставляет процесс
     неограниченным в остальном — так рекомендует Ubuntu для приложений на
     Chromium, которые запускаются не из системного каталога.
+
+    Путь берётся **разрешённым по симлинкам**: AppArmor сопоставляет профиль
+    с реально запущенным файлом. Pyenv подставляет ``bin/python3``, а ядро
+    видит ``bin/python3.12`` — с неразрешённым путём профиль не сработает.
     """
-    target = interpreter or sys.executable
+    target = os.path.realpath(interpreter or sys.executable)
     return (
         "# Разрешить Chromium-песочнице Ghost Browser создавать user-неймспейсы.\n"
         "# Установка (нужен root):\n"
