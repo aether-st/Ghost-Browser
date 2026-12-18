@@ -141,15 +141,26 @@ class TorProbeWorker(QThread):
 class GhostWebPage(QWebEnginePage):
     """Страница: отклоняет разрешения, открывает новые вкладки, держит fail-closed."""
 
-    def __init__(self, profile: QWebEngineProfile, window, parent=None) -> None:
+    def __init__(self, profile: QWebEngineProfile, window, view=None, parent=None) -> None:
+        # В Qt6 у QWebEnginePage больше нет метода view() — он был только в Qt5.
+        # Представление нужно хуку acceptNavigationRequest, чтобы показать экран
+        # блокировки, поэтому держим ссылку на него сами. Родитель по Qt —
+        # отдельный параметр: ссылка на представление не обязана быть QObject.
         super().__init__(profile, parent)
         self._window = window
+        self._view = view
+
+        # Разрешения и полный экран: подключаем сразу, страница их только отклоняет.
         if hasattr(self, "permissionRequested"):
             self.permissionRequested.connect(self._deny_permission)
         if hasattr(self, "featurePermissionRequested"):
             self.featurePermissionRequested.connect(self._deny_feature)
         if hasattr(self, "fullScreenRequested"):
             self.fullScreenRequested.connect(self._on_fullscreen)
+
+    def view(self) -> QWebEngineView | None:
+        """Представление этой страницы (в Qt6 его приходится хранить самим)."""
+        return self._view
 
     # --- разрешения ----------------------------------------------------
     def _deny_permission(self, permission) -> None:
@@ -213,7 +224,8 @@ class BrowserTab(QWidget):
     def __init__(self, profile: QWebEngineProfile, window, parent=None) -> None:
         super().__init__(parent)
         self.view = QWebEngineView(self)
-        self.view.setPage(GhostWebPage(profile, window, self.view))
+        page = GhostWebPage(profile, window, view=self.view, parent=self.view)
+        self.view.setPage(page)
         self.loader = LoadingScreen(self)
 
         self.stack = QStackedLayout(self)
